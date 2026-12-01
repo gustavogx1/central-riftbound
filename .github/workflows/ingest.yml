@@ -1,11 +1,11 @@
 name: Importar torneios
 
-# Uma vez por dia: acha Showdowns e Regionais novos na UVS, busca rodadas novas dos eventos acompanhados,
+# A cada 2 horas: acha eventos novos na UVS, busca rodadas novas dos eventos acompanhados,
 # recalcula as estatísticas e traz do TopDeck.gg as decklists dos eventos grandes.
 # Rodadas já completas e gravadas são puladas, então o job leva poucos minutos.
 on:
   schedule:
-    - cron: "17 6 * * *"
+    - cron: "17 */2 * * *"
   workflow_dispatch:
     inputs:
       topdeck:
@@ -54,7 +54,14 @@ jobs:
       - name: Decklists e eventos grandes do TopDeck.gg (desde o lançamento, só os novos)
         # Com o campo "topdeck" preenchido na execução manual, faz só o que ele pede.
         # O valor vai por variável de ambiente, sem passar pelo shell como código.
-        run: pnpm topdeck $TOPDECK_ARGS
+        run: |
+          if [ -n "$TOPDECK_ARGS" ]; then
+            pnpm topdeck $TOPDECK_ARGS
+          elif [ "$(date -u +%H)" = "06" ]; then
+            pnpm topdeck
+          else
+            pnpm topdeck --days 30
+          fi
         env:
           TOPDECK_ARGS: ${{ inputs.topdeck }}
         if: env.DATABASE_URL != ''
