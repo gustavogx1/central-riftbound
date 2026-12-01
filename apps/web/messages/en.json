@@ -151,7 +151,18 @@
     "h2hSwap": "Swap sides",
     "h2hWins": "{n, plural, one {# win} other {# wins}}",
     "h2hGames": "{n, plural, one {# match} other {# matches}}",
-    "h2hNone": "No matches between these two legends here yet."
+    "h2hNone": "No matches between these two legends here yet.",
+    "selectEvents": "Select events",
+    "selectedEventsCount": "{count} events selected",
+    "resetEvents": "Reset to default",
+    "searchEventsPlaceholder": "Search event by name, date or set…",
+    "selectVisible": "Select visible",
+    "applyEvents": "Apply selection",
+    "cancelEvents": "Close",
+    "eventPlayers": "{count} players",
+    "noEventsMatch": "No events found.",
+    "removeEvent": "Remove {name}",
+    "selectedEventsLabel": "Selected events"
   },
   "Methodology": {
     "title": "How we calculate",

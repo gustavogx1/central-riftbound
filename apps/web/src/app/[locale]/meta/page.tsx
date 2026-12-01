@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { MIN_COMPLEXITY_VOTES } from "@cr/core";
 import { getTranslations, setRequestLocale } from "next-intl/server";
+import { EventSelector, type EventOption } from "@/components/EventSelector";
 import { LegendAvatar } from "@/components/LegendAvatar";
 import { MatchupMatrix, type MatrixLegend } from "@/components/MatchupMatrix";
 import { MetaChart, type ChartPoint } from "@/components/MetaChart";
@@ -9,9 +10,11 @@ import { TierBadge } from "@/components/TierBadge";
 import { Trend } from "@/components/Trend";
 import { getPathname, Link } from "@/i18n/navigation";
 import type { Locale } from "@/i18n/routing";
+import { parseEventIds } from "@/lib/custom-meta";
+import { eventTag } from "@/lib/event-tag";
 import { makeFormat } from "@/lib/format";
 import { legendAvatar } from "@/lib/images";
-import { getLegendStats, getMatchups, getScopeTotals, METAGAMES } from "@/lib/queries";
+import { getCustomMeta, getEventOptions, getLegendStats, getMatchups, getScopeTotals, METAGAMES } from "@/lib/queries";
 import { resolveScope } from "@/lib/scope";
 import { getComplexity } from "@/lib/votes";
 
@@ -30,12 +33,38 @@ export default async function MetaPage({ params, searchParams }: PageProps<"/[lo
   const sp = await searchParams;
   const t = await getTranslations("Meta");
   const tc = await getTranslations("Common");
+  const te = await getTranslations("Events");
+  const ts = await getTranslations("Sets");
   const f = makeFormat(locale);
-  const { metagames, meta, kind, scope } = await resolveScope(sp);
-  const voteSet = meta === "all" ? (metagames[0] ?? METAGAMES[0]) : meta;
-  const [stats, totals, matchups, complexity] = await Promise.all([getLegendStats(scope), getScopeTotals(scope), getMatchups(scope), getComplexity(voteSet)]);
 
-  const legendHref = (slug: string) => getPathname({ locale: locale as Locale, href: { pathname: `/legends/${slug}`, query: { set: meta, kind } } });
+  const selectedIds = parseEventIds(sp.events);
+  const isCustom = selectedIds.length > 0;
+  const [{ metagames, meta, kind, scope }, rawEventOptions] = await Promise.all([resolveScope(sp), getEventOptions()]);
+
+  const custom = isCustom ? await getCustomMeta(selectedIds) : null;
+  const voteSet = isCustom
+    ? (custom?.metagame ?? (meta === "all" ? (metagames[0] ?? METAGAMES[0]) : meta))
+    : (meta === "all" ? (metagames[0] ?? METAGAMES[0]) : meta);
+
+  const [stats, totals, matchups, complexity] = await Promise.all([
+    custom ? Promise.resolve(custom.stats) : getLegendStats(scope),
+    custom ? Promise.resolve(custom.totals) : getScopeTotals(scope),
+    custom ? Promise.resolve(custom.matchups) : getMatchups(scope),
+    getComplexity(voteSet),
+  ]);
+
+  const eventOptions: EventOption[] = rawEventOptions.map((e) => ({
+    id: e.id,
+    name: e.name,
+    kind: e.kind,
+    dateLabel: f.date(e.startsAt),
+    kindLabel: te(eventTag(e.kind, e.name)),
+    setLabel: e.metagame ? ts(e.metagame as "all") : null,
+    playerCount: e.playerCount,
+  }));
+
+  const legendHref = (slug: string) =>
+    getPathname({ locale: locale as Locale, href: { pathname: `/legends/${slug}`, query: isCustom ? undefined : { set: meta, kind } } });
   const points: ChartPoint[] = stats.map((s) => ({
     slug: s.slug,
     champion: s.champion,
@@ -53,10 +82,16 @@ export default async function MetaPage({ params, searchParams }: PageProps<"/[lo
     complexity: complexity.get(s.slug)?.score ?? null,
   }));
 
-  // Todas as lendas do gráfico e da tabela entram na matriz; os filtros ficam no cliente.
   const matrixLegends: MatrixLegend[] = stats.map((s) => ({
-    slug: s.slug, champion: s.champion, title: s.title, cardId: s.cardId, domains: s.domains,
-    share: s.share, power: s.power, winRate: s.winRate, href: legendHref(s.slug),
+    slug: s.slug,
+    champion: s.champion,
+    title: s.title,
+    cardId: s.cardId,
+    domains: s.domains,
+    share: s.share,
+    power: s.power,
+    winRate: s.winRate,
+    href: legendHref(s.slug),
   }));
   const cells: Record<string, [number, number]> = {};
   for (const m of matchups) cells[`${m.legend}|${m.opponent}`] = [m.wins, m.losses];
@@ -66,7 +101,30 @@ export default async function MetaPage({ params, searchParams }: PageProps<"/[lo
       <h1 className="font-display text-3xl font-bold md:text-4xl">{t("title")}</h1>
       <p className="mt-3 max-w-3xl text-muted">{t("lead")}</p>
       <div className="mt-6">
-        <ScopeFilter pathname="/meta" metagames={metagames} meta={meta} kind={kind} />
+        <ScopeFilter pathname="/meta" metagames={metagames} meta={isCustom ? "" : meta} kind={isCustom ? "" : kind} />
+        <EventSelector
+          key={selectedIds.join(",")}
+          events={eventOptions}
+          selectedIds={selectedIds}
+          labels={{
+            toggle: t("selectEvents"),
+            toggleCount: t("selectedEventsCount", { count: "{count}" }),
+            resetDefault: t("resetEvents"),
+            searchPlaceholder: t("searchEventsPlaceholder"),
+            filterAll: te("filterAll"),
+            filterImportant: te("filterImportant"),
+            filterMain: te("main"),
+            filterShowdown: te("showdown"),
+            selectVisible: t("selectVisible"),
+            clear: t("matrixClear"),
+            apply: t("applyEvents"),
+            cancel: t("cancelEvents"),
+            players: t("eventPlayers", { count: "{count}" }),
+            empty: t("noEventsMatch"),
+            removeEvent: t("removeEvent", { name: "{name}" }),
+            selectedLabel: t("selectedEventsLabel"),
+          }}
+        />
       </div>
 
       {stats.length === 0 ? (
@@ -124,7 +182,7 @@ export default async function MetaPage({ params, searchParams }: PageProps<"/[lo
                     <tr key={s.slug} className="border-t border-border hover:bg-surface/60">
                       <td className="px-3 py-2 text-muted">{i + 1}</td>
                       <td className="px-3 py-2">
-                        <Link href={{ pathname: `/legends/${s.slug}`, query: { set: meta, kind } }} className="flex items-center gap-3 hover:text-accent">
+                        <Link href={{ pathname: `/legends/${s.slug}`, query: isCustom ? undefined : { set: meta, kind } }} className="flex items-center gap-3 hover:text-accent">
                           <LegendAvatar cardId={s.cardId} champion={s.champion} domains={s.domains} size={34} />
                           <span>
                             <span className="block font-semibold">{s.champion}</span>
@@ -153,7 +211,7 @@ export default async function MetaPage({ params, searchParams }: PageProps<"/[lo
             <section className="mt-12" aria-labelledby="mu-h">
               <h2 id="mu-h" className="font-display text-2xl font-semibold">{t("matchupsTitle")}</h2>
               <p className="mt-2 text-sm text-muted">{t("matchupsLead")}</p>
-              <MatchupMatrix legends={matrixLegends} cells={cells} locale={locale} defaultMin={MATRIX_MIN} />
+              <MatchupMatrix legends={matrixLegends} cells={cells} locale={locale} defaultMin={isCustom ? 3 : MATRIX_MIN} />
             </section>
           )}
         </>
