@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyRegional, classifyShowdown } from "../src/showdown";
+import { classifyRegional, classifyShowdown, classifyUvsEvent } from "../src/showdown";
 import type { UvsEventSummary } from "../src/uvs/schemas";
 
 const ev = (name: string, players: number | null, extra: Partial<UvsEventSummary> = {}): UvsEventSummary => ({
@@ -65,5 +65,20 @@ describe("classifyRegional", () => {
     expect(classifyRegional(ev("Sealed Deck Challenge - RQ Singapore Sunday 2pm", 280))).toBeNull();
     expect(classifyRegional(ev("Champion Deck Trial - RQ Los Angeles Sunday 3pm", 26, { gameplay_format: { name: "Modified Champion Deck" } }))).toBeNull();
     expect(classifyRegional(ev("Riftbound Regional Qualifier - Sealed", 900, { gameplay_format: { name: "Sealed" } }))).toBeNull();
+  });
+});
+
+describe("classifyUvsEvent", () => {
+  it("puxa majors, paralelos e torneios da comunidade com 8+ jogadores", () => {
+    expect(classifyUvsEvent(ev("Riftbound National Championship", 160))).toBe("showdown");
+    expect(classifyUvsEvent(ev("Riftbound Invitational", 64))).toBe("community");
+    expect(classifyUvsEvent(ev("Sunday Challenge", 32))).toBe("side");
+    expect(classifyUvsEvent(ev("Store Showdown", 24))).toBe("community");
+    expect(classifyUvsEvent(ev("Road to Regionals", 40))).toBe("community");
+  });
+  it("mantém limitados, times e chaves muito pequenas de fora", () => {
+    expect(classifyUvsEvent(ev("Store Showdown", 6))).toBeNull();
+    expect(classifyUvsEvent(ev("Riftbound Invitational Sealed", 100, { gameplay_format: { name: "Sealed" } }))).toBeNull();
+    expect(classifyUvsEvent(ev("2v2 Team Challenge", 80))).toBeNull();
   });
 });

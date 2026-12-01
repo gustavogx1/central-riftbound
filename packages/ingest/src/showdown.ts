@@ -1,4 +1,4 @@
-import { type Db, schema } from "@cr/db";
+import { type Db, type EventKind, schema } from "@cr/db";
 import type { UvsClient } from "./uvs/client";
 import { uvsEventSearch, type UvsEventSummary } from "./uvs/schemas";
 
@@ -10,6 +10,8 @@ import { uvsEventSearch, type UvsEventSummary } from "./uvs/schemas";
 export const SHOWDOWN_MIN_PLAYERS = 128;
 /** Eventos paralelos (grinders, rebounds, "daily") no mesmo fim de semana. */
 export const SHOWDOWN_SIDE_MIN_PLAYERS = 64;
+/** Piso mínimo para acompanhar outros torneios construídos na UVS (evita chaves de teste). */
+export const COMMUNITY_MIN_PLAYERS = 8;
 
 const SIDE = /grinder|rebound|daily|pre-?showdown|last chance|side event|trial/i;
 /** Formatos limitados não entram: o meta é de construído. */
@@ -32,10 +34,11 @@ const REGIONAL_MAIN = /regional (qualifier|championship)/i;
 const REGIONAL_SIDE = /pre-?regional|regional rebound/i;
 /** Os outros construídos do fim de semana: "Super Nexus Night - RQ Los Angeles" etc. */
 const RQ_SIDE = /\s-\s+RQ\s/;
-/** Eventos em dupla ou trio não entram: as estatísticas são de 1 contra 1. */
-const TEAM = /2v2|team|trios/i;
+/** Eventos em dupla, trio ou todos contra todos não entram: as estatísticas são de 1 contra 1. */
+const TEAM = /2v2|team|trios|free-?for-?all|\bffa\b/i;
 /** "Road to Regionals" e afins são eventos de loja. */
 const REGIONAL_STORE = /road to/i;
+const MAJOR_NAME = /\b(national|major|invitational|summit|open|championship|qualifier)\b|\$\s?\d[\d,.]*\s?k?|\b\d+\s?k\b/i;
 
 /** "main" (Regional), "side" (paralelo do Regional) ou null (fora). */
 export function classifyRegional(e: UvsEventSummary): "main" | "side" | null {
@@ -51,29 +54,51 @@ export function classifyRegional(e: UvsEventSummary): "main" | "side" | null {
 /** "showdown" (principal), "side" (paralelo) ou null (fora). */
 export function classifyShowdown(e: UvsEventSummary): "showdown" | "side" | null {
   if (e.game_type !== "RIFTBOUND" || e.is_test_event) return null;
-  if (!/showdown/i.test(e.name) || LIMITED.test(e.name)) return null;
+  if (!/showdown/i.test(e.name) || LIMITED.test(e.name) || TEAM.test(e.name)) return null;
   if (e.gameplay_format && e.gameplay_format.name !== "Constructed") return null;
   const size = showdownSize(e);
   if (SIDE.test(e.name)) return size >= SHOWDOWN_SIDE_MIN_PLAYERS ? "side" : null;
   return size >= SHOWDOWN_MIN_PLAYERS ? "showdown" : null;
 }
 
-type MajorKind = "showdown" | "main" | "side";
+/** Classifica qualquer torneio construído 1v1 de Riftbound na UVS com 8+ jogadores. */
+export function classifyUvsEvent(e: UvsEventSummary): EventKind | null {
+  if (e.game_type !== "RIFTBOUND" || e.is_test_event) return null;
+  if (LIMITED.test(e.name) || TEAM.test(e.name)) return null;
+  if (e.gameplay_format && e.gameplay_format.name !== "Constructed") return null;
+  const regional = classifyRegional(e);
+  if (regional) return regional;
+  const showdown = classifyShowdown(e);
+  if (showdown) return showdown;
+  const size = showdownSize(e);
+  if (size < COMMUNITY_MIN_PLAYERS) return null;
+  if (!REGIONAL_STORE.test(e.name) && (SIDE.test(e.name) || REGIONAL_SIDE.test(e.name) || RQ_SIDE.test(e.name) || /\bchallenge\b/i.test(e.name))) {
+    return "side";
+  }
+  if (size >= SHOWDOWN_MIN_PLAYERS && !REGIONAL_STORE.test(e.name) && MAJOR_NAME.test(e.name)) {
+    return "showdown";
+  }
+  return "community";
+}
 
-/** Termo buscado no nome → regra que decide se o evento entra. */
-const SEARCHES: [string, (e: UvsEventSummary) => MajorKind | null][] = [
-  ["Showdown", classifyShowdown],
-  ["Regional", classifyRegional],
-  ["RQ", classifyRegional],
+/** Termos buscados na UVS (poucas requisições no total) para descobrir eventos competitivos e da comunidade. */
+const SEARCHES: [string, (e: UvsEventSummary) => EventKind | null][] = [
+  ["Showdown", classifyUvsEvent],
+  ["Regional", classifyUvsEvent],
+  ["RQ", classifyUvsEvent],
+  ["Invitational", classifyUvsEvent],
+  ["Summit", classifyUvsEvent],
+  ["National", classifyUvsEvent],
+  ["Challenge", classifyUvsEvent],
+  ["Qualifier", classifyUvsEvent],
 ];
 
 /**
- * Busca na UVS os eventos com "Showdown", "Regional" ou "RQ" no nome (são poucas
- * centenas, de todos os jogos, então 1 ou 2 requisições por termo) e devolve os
- * que entram: Showdowns, Regionais e os paralelos deles.
+ * Busca na UVS os eventos competitivos e torneios nomeados de Riftbound e devolve os
+ * classificados em Regionais, Showdowns, paralelos e comunidade.
  */
 export async function findShowdowns(client: UvsClient) {
-  const found = new Map<number, UvsEventSummary & { start_datetime: string; kind: MajorKind }>();
+  const found = new Map<number, UvsEventSummary & { start_datetime: string; kind: EventKind }>();
   for (const [name, classify] of SEARCHES) {
     for (let p = 1; ; p++) {
       const res = await client.get(`events/?page=${p}&page_size=250&name=${name}`, (d) => uvsEventSearch.parse(d));
@@ -87,8 +112,10 @@ export async function findShowdowns(client: UvsClient) {
   return [...found.values()].sort((a, b) => a.start_datetime.localeCompare(b.start_datetime));
 }
 
+export const findUvsEvents = findShowdowns;
+
 /**
- * Passa a acompanhar os Showdowns e Regionais novos. Quem já está na lista não muda (um
+ * Passa a acompanhar os eventos novos da UVS. Quem já está na lista não muda (um
  * evento cadastrado à mão com outro tipo continua como está), e os ids em
  * `ignore` nunca entram.
  */
@@ -96,10 +123,15 @@ export async function trackShowdowns(db: Db, client: UvsClient, opts: { ignore?:
   const ignore = new Set(opts.ignore ?? []);
   const found = (await findShowdowns(client)).filter((e) => !ignore.has(e.id));
   if (!found.length) return { found, added: [] as number[] };
-  const added = await db
-    .insert(schema.trackedEvent)
-    .values(found.map((e) => ({ uvsEventId: e.id, kind: e.kind })))
-    .onConflictDoNothing()
-    .returning({ id: schema.trackedEvent.uvsEventId });
-  return { found, added: added.map((r) => r.id) };
+  const added: number[] = [];
+  for (let i = 0; i < found.length; i += 500) {
+    const batch = found.slice(i, i + 500);
+    const rows = await db
+      .insert(schema.trackedEvent)
+      .values(batch.map((e) => ({ uvsEventId: e.id, kind: e.kind })))
+      .onConflictDoNothing()
+      .returning({ id: schema.trackedEvent.uvsEventId });
+    for (const r of rows) added.push(r.id);
+  }
+  return { found, added };
 }
