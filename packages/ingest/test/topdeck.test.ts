@@ -10,12 +10,13 @@ describe("classifyTopdeck", () => {
     expect(classifyTopdeck("Riftbound Regional Qualifier - Kuala Lumpur", 900)).toBe("main");
     expect(classifyTopdeck("CCS $25,000 Showdown Series Event - Riftbound Invitational Qualifier #5", 512)).toBe("showdown");
   });
-  it("deixa de fora loja, paralelos e limitados", () => {
-    expect(classifyTopdeck("Sunday Monthly: Riftbound", 300)).toBeNull();
-    expect(classifyTopdeck("Riftbound Showdown 25k", 64)).toBeNull();
-    expect(classifyTopdeck("Showdown Grinder 2", 200)).toBeNull();
-    expect(classifyTopdeck("Pre-Regional Challenge - RQ Vancouver", 1200)).toBeNull();
+  it("puxa loja e paralelos como comunidade/paralelo; deixa de fora limitados e chaves pequenas", () => {
+    expect(classifyTopdeck("Sunday Monthly: Riftbound", 300)).toBe("community");
+    expect(classifyTopdeck("Riftbound Showdown 25k", 64)).toBe("community");
+    expect(classifyTopdeck("Showdown Grinder 2", 200)).toBe("side");
+    expect(classifyTopdeck("Pre-Regional Challenge - RQ Vancouver", 1200)).toBe("side");
     expect(classifyTopdeck("Riftbound Showdown Sealed", 300)).toBeNull();
+    expect(classifyTopdeck("Friday Nexus Night", 6)).toBeNull();
   });
 });
 

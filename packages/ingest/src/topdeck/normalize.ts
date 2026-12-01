@@ -6,20 +6,24 @@ import type { TdRound, TdStanding } from "./schemas";
 // Quais torneios do TopDeck entram: só os grandes (Showdowns, Regionals, majors)
 // ---------------------------------------------------------------------------
 
-/** Mesmo piso do Showdown Series Tier III. */
+/** Mesmo piso do Showdown Series Tier III para classificar majors. */
 export const TOPDECK_MIN_PLAYERS = 128;
+/** Piso mínimo para puxar torneios construídos do TopDeck (evita chaves de teste vazias). */
+export const TOPDECK_EVENT_MIN_PLAYERS = 8;
 
 const MAJOR = /showdown|regional|\bRQ\b|qualifier|championship|national|major|invitational|summit|\bopen\b|\$\s?\d[\d,.]*\s?k?|\b\d+\s?k\b/i;
 const MAIN = /regional (qualifier|championship)|\bRQ\b/i;
-/** Paralelos do fim de semana e eventos "a caminho de" ficam de fora. */
 const SIDE = /grinder|rebound|daily|pre-?showdown|pre-?regional|last chance|side event|trial|road to|challenge\b/i;
 const LIMITED = /sealed|draft|booster|pre-?con|2v2|free-?for-?all|\bffa\b/i;
 
-/** "main" (Regional), "showdown" (Showdown e outros majors) ou null (fica de fora). */
+/** Classifica todos os torneios construídos do TopDeck com 8+ jogadores. */
 export function classifyTopdeck(name: string, players: number): EventKind | null {
-  if (players < TOPDECK_MIN_PLAYERS) return null;
-  if (LIMITED.test(name) || SIDE.test(name) || !MAJOR.test(name)) return null;
-  return MAIN.test(name) ? "main" : "showdown";
+  if (players < TOPDECK_EVENT_MIN_PLAYERS) return null;
+  if (LIMITED.test(name)) return null;
+  if (SIDE.test(name)) return "side";
+  if (players >= TOPDECK_MIN_PLAYERS && MAIN.test(name)) return "main";
+  if (players >= TOPDECK_MIN_PLAYERS && MAJOR.test(name)) return "showdown";
+  return "community";
 }
 
 // ---------------------------------------------------------------------------

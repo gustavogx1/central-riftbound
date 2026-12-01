@@ -12,7 +12,7 @@ import {
   matchUvsEvent,
   ownKeys,
   ownRows,
-  TOPDECK_MIN_PLAYERS,
+  TOPDECK_EVENT_MIN_PLAYERS,
 } from "./normalize";
 import { tdBulk, tdRounds, tdStandings, type TdStanding } from "./schemas";
 
@@ -39,7 +39,7 @@ export interface TopdeckMajor {
   address: string | null;
 }
 
-/** Torneios de Riftbound construído terminados no período, só os grandes. */
+/** Torneios de Riftbound construído terminados no período. */
 export async function findTopdeckMajors(client: TopdeckClient, opts: { since: Date; until?: Date; ignore?: string[] }): Promise<TopdeckMajor[]> {
   const ignore = new Set(opts.ignore ?? []);
   const until = Math.floor((opts.until ?? new Date()).getTime() / 1000);
@@ -51,7 +51,7 @@ export async function findTopdeckMajors(client: TopdeckClient, opts: { since: Da
       format: "Constructed",
       start,
       end,
-      participantMin: TOPDECK_MIN_PLAYERS,
+      participantMin: TOPDECK_EVENT_MIN_PLAYERS,
       columns: ["id"],
     });
     for (const t of res) {
