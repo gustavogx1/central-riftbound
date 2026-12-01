@@ -215,7 +215,7 @@
   },
   "Events": {
     "title": "Eventos",
-    "lead": "Eventos oficiais que acompanhamos (Regional Qualifiers e o Showdown Series), importados dos resultados públicos da plataforma de jogo organizado. Decklists e alguns eventos que não estão lá vêm do TopDeck.gg.",
+    "lead": "Eventos importados da plataforma oficial (UVS) e do TopDeck.gg: Regionals, Showdowns, paralelos e torneios da comunidade. Use os filtros para destacar os eventos mais importantes.",
     "date": "Data",
     "name": "Evento",
     "kind": "Tipo",
@@ -228,7 +228,22 @@
     "showdown": "Showdown Series",
     "statusUpcoming": "Em breve",
     "statusInProgress": "Em andamento",
-    "statusComplete": "Encerrado"
+    "statusComplete": "Encerrado",
+    "tierLabel": "Importância e tipo",
+    "filterAll": "Todos",
+    "filterImportant": "Mais importantes",
+    "searchPlaceholder": "Buscar por nome ou local…",
+    "minPlayers": "Mín. de jogadores",
+    "minPlayersAny": "Jogadores: qualquer",
+    "minPlayersN": "{n}+ jogadores",
+    "statusLabel": "Status",
+    "statusAny": "Status: qualquer",
+    "sortLabel": "Ordenar por",
+    "sortRecent": "Mais recentes",
+    "sortPlayers": "Mais jogadores",
+    "clearFilters": "Limpar filtros",
+    "results": "{count, plural, one {# evento} other {# eventos}}",
+    "noResults": "Nenhum evento encontrado com esses filtros."
   },
   "Event": {
     "standings": "Classificação",

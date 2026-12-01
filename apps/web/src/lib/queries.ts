@@ -4,6 +4,7 @@ import { bestOfByLegend, MIN_BEST_OF_PILOTS } from "@cr/core";
 import { schema } from "@cr/db";
 import type { PoolCard } from "@cr/core";
 import { getDb } from "./db";
+import type { EventSort, EventStatusFilter, EventTierFilter } from "./event-filters";
 
 /** Nome que o site mostra: o nick da inscrição mais recente, ou o nome da UVS. */
 const shownName = sql<string>`coalesce(${schema.player.nick}, ${schema.player.name})`;
@@ -121,12 +122,68 @@ export async function getTopPilots(scope: string, legend: string, limit = 20) {
     .limit(limit);
 }
 
-export async function getEvents() {
+export interface EventListRow {
+  id: number;
+  name: string;
+  kind: string;
+  startsAt: string;
+  playerCount: number;
+  metagame: string | null;
+  status: string;
+  address: string | null;
+  winnerLegend: string | null;
+  winnerName: string | null;
+  winnerHidden: boolean | null;
+  live: boolean;
+}
+
+export interface SearchEventsOptions {
+  q?: string;
+  tier?: EventTierFilter;
+  minPlayers?: number;
+  set?: string;
+  status?: EventStatusFilter;
+  sort?: EventSort;
+  page?: number;
+  pageSize?: number;
+}
+
+export async function searchEvents(opts: SearchEventsOptions = {}): Promise<{ rows: EventListRow[]; total: number }> {
   const db = getDb();
-  if (!db) return [];
-  const rows = await db.execute(sql`
+  if (!db) return { rows: [], total: 0 };
+  const page = Math.max(1, opts.page ?? 1);
+  const pageSize = Math.max(1, Math.min(100, opts.pageSize ?? 30));
+  const conds: SQL[] = [];
+  if (opts.q) {
+    const like = `%${opts.q}%`;
+    conds.push(sql`(e.name ilike ${like} or coalesce(e.address, '') ilike ${like})`);
+  }
+  if (opts.tier === "important") {
+    conds.push(sql`(e.kind in ('main', 'showdown') or e.player_count >= 128)`);
+  } else if (opts.tier === "championship") {
+    conds.push(sql`(e.kind = 'main' and e.name ~* 'regional championship')`);
+  } else if (opts.tier && opts.tier !== "all") {
+    conds.push(sql`e.kind = ${opts.tier}`);
+  }
+  if (opts.minPlayers && opts.minPlayers > 0) {
+    conds.push(sql`e.player_count >= ${opts.minPlayers}`);
+  }
+  if (opts.set) {
+    conds.push(sql`e.metagame = ${opts.set}`);
+  }
+  if (opts.status === "live") {
+    conds.push(sql`(coalesce(t.live, false) or e.status = 'inProgress') and e.status <> 'complete'`);
+  } else if (opts.status === "upcoming") {
+    conds.push(sql`e.status = 'upcoming'`);
+  } else if (opts.status === "complete") {
+    conds.push(sql`e.status = 'complete'`);
+  }
+  const where = conds.length ? sql`where ${sql.join(conds, sql` and `)}` : sql``;
+  const orderBy = opts.sort === "players" ? sql`e.player_count desc, e.starts_at desc` : sql`e.starts_at desc, e.player_count desc`;
+  const raw = (await db.execute(sql`
     select e.id, e.name, e.kind, e.starts_at as "startsAt", e.player_count as "playerCount", e.metagame, e.status, e.address,
-      w.legend as "winnerLegend", coalesce(p.nick, p.name) as "winnerName", p.hidden as "winnerHidden", coalesce(t.live, false) as live
+      w.legend as "winnerLegend", coalesce(p.nick, p.name) as "winnerName", p.hidden as "winnerHidden", coalesce(t.live, false) as live,
+      count(*) over ()::int as total
     from event e
     left join tracked_event t on t.uvs_event_id = e.id
     left join lateral (
@@ -134,12 +191,30 @@ export async function getEvents() {
       where s.event_id = e.id order by r.phase_order desc, r.round_number desc, s.rank asc limit 1
     ) w on true
     left join player p on p.id = w.player_id
-    order by e.starts_at desc
-  `);
-  return rows as unknown as {
-    id: number; name: string; kind: string; startsAt: string; playerCount: number; metagame: string | null; status: string; address: string | null;
-    winnerLegend: string | null; winnerName: string | null; winnerHidden: boolean | null; live: boolean;
-  }[];
+    ${where}
+    order by ${orderBy}
+    limit ${pageSize} offset ${(page - 1) * pageSize}
+  `)) as unknown as (EventListRow & { total: number })[];
+  const total = raw[0]?.total ?? 0;
+  const rows: EventListRow[] = raw.map((r) => ({
+    id: r.id,
+    name: r.name,
+    kind: r.kind,
+    startsAt: r.startsAt,
+    playerCount: r.playerCount,
+    metagame: r.metagame,
+    status: r.status,
+    address: r.address,
+    winnerLegend: r.winnerLegend,
+    winnerName: r.winnerName,
+    winnerHidden: r.winnerHidden,
+    live: r.live,
+  }));
+  return { rows, total };
+}
+
+export async function getEvents(): Promise<EventListRow[]> {
+  return (await searchEvents({ page: 1, pageSize: 100 })).rows;
 }
 
 /** Colunas da migração 0008: lidas à parte, para a página não cair antes de a migração rodar. */

@@ -1,13 +1,13 @@
 /**
  * Importa os eventos acompanhados (ou só os ids passados) e recalcula as estatísticas.
- *   pnpm ingest            # todos os acompanhados
+ *   pnpm ingest            # apenas os novos ou ainda não encerrados
  *   pnpm ingest --live     # só os marcados como ao vivo
  *   pnpm ingest 857452     # um evento específico (precisa estar acompanhado)
- *   pnpm ingest --force    # rebaixa rodadas já completas
+ *   pnpm ingest --force    # rebaixa todos, inclusive rodadas já completas
  */
 import "./env";
 import { parseArgs } from "node:util";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { createDb, schema } from "@cr/db";
 import { ingestEvent } from "../ingest-event";
 import { recomputeStats } from "../recompute";
@@ -24,10 +24,17 @@ const tracked = positionals.length
   ? await db.select().from(schema.trackedEvent).where(inArray(schema.trackedEvent.uvsEventId, positionals.map(Number)))
   : values.live
     ? await db.select().from(schema.trackedEvent).where(eq(schema.trackedEvent.live, true))
-    : await db.select().from(schema.trackedEvent);
+    : values.force
+      ? await db.select().from(schema.trackedEvent)
+      : await db
+          .select({ t: schema.trackedEvent })
+          .from(schema.trackedEvent)
+          .leftJoin(schema.event, eq(schema.event.id, schema.trackedEvent.uvsEventId))
+          .where(sql`${schema.event.id} is null or ${schema.event.status} <> 'complete'`)
+          .then((rows) => rows.map((r) => r.t));
 
 if (!tracked.length) {
-  console.log("Nenhum evento acompanhado. Use: pnpm track add <id>");
+  console.log("Nenhum evento pendente para importar.");
   process.exit(0);
 }
 
