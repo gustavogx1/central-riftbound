@@ -151,7 +151,18 @@
     "h2hSwap": "Trocar lados",
     "h2hWins": "{n, plural, one {# vitória} other {# vitórias}}",
     "h2hGames": "{n, plural, one {# partida} other {# partidas}}",
-    "h2hNone": "Ainda não há partidas entre essas duas lendas aqui."
+    "h2hNone": "Ainda não há partidas entre essas duas lendas aqui.",
+    "selectEvents": "Selecionar eventos",
+    "selectedEventsCount": "{count} eventos selecionados",
+    "resetEvents": "Voltar ao padrão",
+    "searchEventsPlaceholder": "Buscar evento por nome, data ou set…",
+    "selectVisible": "Selecionar visíveis",
+    "applyEvents": "Aplicar seleção",
+    "cancelEvents": "Fechar",
+    "eventPlayers": "{count} jogadores",
+    "noEventsMatch": "Nenhum evento encontrado.",
+    "removeEvent": "Remover {name}",
+    "selectedEventsLabel": "Eventos selecionados"
   },
   "Methodology": {
     "title": "Como calculamos",

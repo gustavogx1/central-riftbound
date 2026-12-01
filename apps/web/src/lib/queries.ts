@@ -5,6 +5,7 @@ import { schema } from "@cr/db";
 import type { PoolCard } from "@cr/core";
 import { getDb } from "./db";
 import type { EventSort, EventStatusFilter, EventTierFilter } from "./event-filters";
+import { computeCustomMeta, type CustomEntry, type CustomMatchAgg, type CustomMatchupAgg } from "./custom-meta";
 
 /** Nome que o site mostra: o nick da inscrição mais recente, ou o nome da UVS. */
 const shownName = sql<string>`coalesce(${schema.player.nick}, ${schema.player.name})`;
@@ -82,6 +83,128 @@ export async function getScopeTotals(scope: string) {
     .leftJoin(schema.match, and(eq(schema.match.eventId, schema.event.id), eq(schema.match.isBye, false)))
     .where(where.length ? and(...where) : undefined);
   return { events: row?.events ?? 0, matches: row?.matches ?? 0, lastEvent: row?.lastEvent ? new Date(row.lastEvent) : null };
+}
+
+export interface EventOptionRow {
+  id: number;
+  name: string;
+  kind: string;
+  startsAt: string;
+  playerCount: number;
+  metagame: string | null;
+}
+
+/** Eventos encerrados ou em andamento disponíveis para seleção no Meta. */
+export async function getEventOptions(limit = 300): Promise<EventOptionRow[]> {
+  const db = getDb();
+  if (!db) return [];
+  const rows = await db.execute(sql`
+    select e.id, e.name, e.kind, e.starts_at as "startsAt", e.player_count as "playerCount", e.metagame
+    from event e
+    where exists (select 1 from match m where m.event_id = e.id and not m.is_bye and m.status = 'COMPLETE')
+    order by e.starts_at desc, e.player_count desc
+    limit ${limit}
+  `);
+  return rows as unknown as EventOptionRow[];
+}
+
+/** Calcula estatísticas do Meta e matchups apenas para os eventos escolhidos. */
+export async function getCustomMeta(eventIds: number[]) {
+  const db = getDb();
+  if (!db || eventIds.length === 0) {
+    return {
+      stats: [] as LegendStatRow[],
+      matchups: [] as { scope: string; legend: string; opponent: string; wins: number; losses: number; draws: number }[],
+      totals: { events: 0, matches: 0, lastEvent: null as Date | null },
+      metagame: null as string | null,
+    };
+  }
+  const idList = sql.join(eventIds.map((id) => sql`${id}`), sql`, `);
+  const [matchRows, matchupRows, entries, totalsRows, legendsList] = await Promise.all([
+    db.execute(sql`
+      with sides as (
+        select m.legend1 as legend, m.legend2 as opp, m.winner_id = m.player1_id as won, m.is_draw
+        from match m
+        where m.event_id in (${idList}) and not m.is_bye and m.status = 'COMPLETE' and m.player2_id is not null
+        union all
+        select m.legend2, m.legend1, m.winner_id = m.player2_id, m.is_draw
+        from match m
+        where m.event_id in (${idList}) and not m.is_bye and m.status = 'COMPLETE' and m.player2_id is not null
+      )
+      select legend,
+        count(*) filter (where not is_draw and won)::int as wins,
+        count(*) filter (where not is_draw and not won)::int as losses,
+        count(*) filter (where is_draw)::int as draws
+      from sides
+      where legend is not null and opp is not null and legend <> opp
+      group by legend
+    `) as unknown as Promise<CustomMatchAgg[]>,
+    db.execute(sql`
+      with sides as (
+        select m.legend1 as legend, m.legend2 as opp, m.winner_id = m.player1_id as won, m.is_draw
+        from match m
+        where m.event_id in (${idList}) and not m.is_bye and m.status = 'COMPLETE' and m.player2_id is not null
+        union all
+        select m.legend2, m.legend1, m.winner_id = m.player2_id, m.is_draw
+        from match m
+        where m.event_id in (${idList}) and not m.is_bye and m.status = 'COMPLETE' and m.player2_id is not null
+      )
+      select legend, opp as opponent,
+        count(*) filter (where not is_draw and won)::int as wins,
+        count(*) filter (where not is_draw and not won)::int as losses,
+        count(*) filter (where is_draw)::int as draws
+      from sides
+      where legend is not null and opp is not null and legend <> opp
+      group by legend, opp
+    `) as unknown as Promise<CustomMatchupAgg[]>,
+    db.execute(sql`
+      with first_phase as (
+        select distinct on (event_id) event_id, phase_id
+        from event_round
+        where event_id in (${idList})
+        order by event_id, phase_order
+      ), final_round as (
+        select r.event_id, max(r.id) as round_id
+        from event_round r join first_phase f on f.phase_id = r.phase_id
+        where exists (select 1 from standing s where s.round_id = r.id)
+        group by r.event_id
+      )
+      select s.event_id as "eventId", s.legend, s.rank,
+             count(*) over (partition by s.round_id)::int as "fieldSize"
+      from standing s
+      join final_round fr on fr.round_id = s.round_id
+      where s.legend is not null
+    `) as unknown as Promise<CustomEntry[]>,
+    db.execute(sql`
+      select count(distinct e.id)::int as events,
+             count(m.id)::int as matches,
+             max(e.starts_at) as "lastEvent",
+             case when count(distinct e.metagame) = 1 then min(e.metagame) else null end as metagame
+      from event e
+      left join match m on m.event_id = e.id and not m.is_bye and m.status = 'COMPLETE'
+      where e.id in (${idList})
+    `) as unknown as Promise<{ events: number; matches: number; lastEvent: string | Date | null; metagame: string | null }[]>,
+    getLegends(),
+  ]);
+  const legends = new Map(legendsList.map((l) => [l.slug, l]));
+  const { stats, matchups } = computeCustomMeta({
+    eventCount: totalsRows[0]?.events ?? eventIds.length,
+    matchRows,
+    matchupRows,
+    entries,
+    legends,
+  });
+  const t = totalsRows[0];
+  return {
+    stats,
+    matchups,
+    totals: {
+      events: t?.events ?? 0,
+      matches: t?.matches ?? 0,
+      lastEvent: t?.lastEvent ? new Date(t.lastEvent) : null,
+    },
+    metagame: t?.metagame ?? null,
+  };
 }
 
 export async function getMatchups(scope: string, legend?: string) {
